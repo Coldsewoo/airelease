@@ -1,6 +1,6 @@
 {
   "name": "airelease",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Automatically generates release notes with versioning using AI.",
   "keywords": [
     "ai",
