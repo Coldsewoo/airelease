@@ -136,6 +136,14 @@ If you'd like to contribute to `airelease`, here's how to set up your developmen
    ./dist/cli.mjs <command>
    ```
 
+## Publishing
+
+Pushing a stable `vX.Y.Z` tag that matches `package.json` runs the tests, builds the package, and publishes it to npm. Push `main` with the release commit before pushing its tag.
+
+One-time setup for a maintainer: in the npm package's Trusted Publisher settings, select GitHub Actions and set the owner to `Coldsewoo`, repository to `airelease`, and workflow filename to `publish.yml`. Leave the environment field blank and enable direct `npm publish`.
+
+The workflow uses OIDC, so it does not need an `.env` file or an npm token in GitHub Secrets.
+
 ## Maintainers
 
 - [Coldsewoo](https://github.com/Coldsewoo)
