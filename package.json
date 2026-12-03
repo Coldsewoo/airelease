@@ -14,7 +14,10 @@
   ],
   "license": "MIT",
   "author": "Coldsewoo (@Coldsewoo)",
-  "repository": "Coldsewoo/airelease",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Coldsewoo/airelease.git"
+  },
   "homepage": "https://github.com/Coldsewoo/airelease#readme",
   "type": "module",
   "files": [
