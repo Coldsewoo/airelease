@@ -1,6 +1,6 @@
 # airelease - AI-Powered Release Message Generator
 
-Inspired by [aicommits](https://github.com/Nutlope/aicommits), `airelease` helps automate the generation of release messages based on commit titles between release versions.
+Inspired by [aicommits](https://github.com/Nutlope/aicommits), `airelease` helps automate the generation of release messages from local Git history between release versions.
 
 ## How to Use
 
@@ -85,9 +85,19 @@ After generating a release message, you'll have three options:
 2. **Edit message** - Open the message in your configured editor
 3. **Cancel release** - Abort the release process
 
+## Choose a model
+
+```bash
+airelease config models             # List candidates for the current provider
+airelease config model              # Choose and save a model interactively
+airelease config model anthropic    # Pick for Claude without changing providers
+```
+
+Models are listed using your provider API key. OpenAI's list does not report endpoint capabilities, so the CLI filters out known non-text models. You can still use `airelease config set model=<id>` to save an ID directly. Model selections are saved separately for OpenAI and Anthropic.
+
 ## How It Works
 
-This CLI tool uses `git log` to gather all commit logs filtered by the specified release version. It then sends the collected logs to the chosen AI provider (OpenAI or Anthropic), which generates an AI-powered release note.
+The tool reads local commit titles and bodies from the previous release tag to `HEAD` and adds a summary of the files that changed. It sends that context to your chosen AI provider, which groups related changes and explains their impact. It does not fetch pull requests or send the full code diff.
 
 When editing messages, the tool opens your configured text editor (or system default) with full multiline support, allowing you to format your release notes with proper spacing and structure.
 

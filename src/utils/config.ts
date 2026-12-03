@@ -7,6 +7,10 @@ import { promisify } from 'util'
 import { fileExists } from './fs.js'
 import { KnownError } from './error.js'
 
+export type Provider = 'openai' | 'anthropic'
+const modelKey = (provider: Provider) => `model_${provider}` as const
+const defaultModels = { openai: 'gpt-4o', anthropic: 'claude-sonnet-4-5-20250929' }
+
 const execAsync = promisify(exec)
 
 const { hasOwnProperty } = Object.prototype
@@ -44,17 +48,12 @@ const COMMON_EDITORS =
 
 // Config parsers - some are now async
 const configParsers = {
-  api_provider(provider?: string) {
-    if (!provider) {
-      return 'openai'
-    }
-
-    parseAssert(
-      'api_provider',
-      provider === 'openai' || provider === 'anthropic',
-      "Must be either 'openai' or 'anthropic'",
+  api_provider(provider?: string): Provider {
+    if (!provider || provider === 'openai') return 'openai'
+    if (provider === 'anthropic') return 'anthropic'
+    throw new KnownError(
+      "Invalid config property api_provider: Must be either 'openai' or 'anthropic'",
     )
-    return provider
   },
   OPENAI_KEY(key?: string) {
     // Skip validation if using Anthropic
@@ -92,58 +91,17 @@ const configParsers = {
     )
     return locale
   },
-  model(model?: string, otherConfig?: RawConfig | null) {
-    // Ensure otherConfig is at least an empty object if undefined
-    otherConfig = otherConfig || {}
-    // Check if we have a provider set to determine the default model
-    const provider = otherConfig?.api_provider || 'openai'
-
-    if (!model || model.length === 0) {
-      // Use appropriate default based on provider
-      // 2025 defaults: balanced models
-      return provider === 'anthropic' ? 'claude-sonnet-4-5-20250929' : 'gpt-4o'
-    }
-
-    // Define valid models for each provider
-    const openaiModels = [
-      // Latest (2025) and legacy for compatibility
-      'gpt-5',
-      'gpt-4.5',
-      'gpt-4.1',
-      'gpt-4o',
-      'o4-mini',
-      // Previous generation
-      'gpt-4-turbo',
-      'gpt-4',
-      'gpt-3.5-turbo',
-    ]
-
-    const anthropicModels = [
-      // Claude 4.5 family (Latest - 2025)
-      'claude-sonnet-4-5-20250929',
-      'claude-haiku-4-5-20251001',
-      // Claude 4 family
-      'claude-sonnet-4-20250514',
-      'claude-opus-4-1-20250805',
-      // Previous generation
-      'claude-3-7-sonnet-20250219',
-      'claude-3-5-haiku-20241022',
-    ]
-
-    // Only validate against models for the selected provider
-    // const validModels = [...openaiModels, ...anthropicModels]
-
-    // parseAssert(
-    //   "model",
-    //   validModels.includes(model),
-    //   `Invalid model for ${provider}. Must be one of: ${validModels.join(", ")}`
-    // );
-
-    return model as string
+  model(model?: string) {
+    const id = model?.trim()
+    if (!id)
+      throw new KnownError(
+        'Model ID cannot be empty. Run `airelease config models` to list models.',
+      )
+    return id
   },
   timeout(timeout?: string) {
     if (!timeout) {
-      return 10_000
+      return 60_000
     }
 
     parseAssert('timeout', /^\d+$/.test(timeout), 'Must be an integer')
@@ -216,7 +174,7 @@ type ConfigKey =
   | 'editor'
 
 type RawConfig = {
-  [key in ConfigKey]?: string
+  [key in ConfigKey | ReturnType<typeof modelKey>]?: string
 }
 
 export type ValidConfig = {
@@ -235,59 +193,61 @@ const readConfigFile = async (): Promise<RawConfig> => {
   return ini.parse(configString)
 }
 
+export const getProviderEnv = (): RawConfig => ({
+  OPENAI_KEY: process.env.OPENAI_KEY || process.env.OPENAI_API_KEY,
+  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_KEY,
+})
+
 export const getConfig = async (
   cliConfig?: RawConfig,
   suppressErrors?: boolean,
 ): Promise<ValidConfig> => {
   const config = await readConfigFile()
-  const parsedConfig: Record<string, unknown> = {}
-  const mergedConfig = { ...config, ...cliConfig }
-
-  // First process api_provider to use it for model default
-  const apiProviderKey = 'api_provider' as ConfigKey
-  const apiProviderParser = configParsers[apiProviderKey]
-  const apiProviderValue = cliConfig?.[apiProviderKey] ?? config[apiProviderKey]
-
-  if (suppressErrors) {
-    try {
-      parsedConfig[apiProviderKey] = await Promise.resolve(apiProviderParser(apiProviderValue))
-    } catch {
-      // do nothing
-    }
-  } else {
-    parsedConfig[apiProviderKey] = await Promise.resolve(apiProviderParser(apiProviderValue))
+  const storedProvider = configParsers.api_provider(config.api_provider)
+  const provider = configParsers.api_provider(cliConfig?.api_provider ?? storedProvider)
+  const model =
+    cliConfig?.model ??
+    config[modelKey(provider)] ??
+    (provider === storedProvider ? config.model : undefined)
+  const parsedConfig: Record<string, unknown> = {
+    api_provider: provider,
+    model: model?.trim() || defaultModels[provider],
   }
-
-  // Make sure we have the API provider in mergedConfig
-  mergedConfig.api_provider = parsedConfig[apiProviderKey] as string
-
-  // Process the rest of the keys
+  const activeKey = provider === 'openai' ? 'OPENAI_KEY' : 'ANTHROPIC_API_KEY'
   for (const key of Object.keys(configParsers) as ConfigKey[]) {
-    if (key === 'api_provider') continue // Skip as already processed
-
-    const parser = configParsers[key]
+    if (key === 'api_provider' || key === 'model') continue
+    const isProviderKey = key === 'OPENAI_KEY' || key === 'ANTHROPIC_API_KEY'
+    if (isProviderKey && key !== activeKey && !suppressErrors) continue
     const value = cliConfig?.[key] ?? config[key]
-
-    if (suppressErrors) {
-      try {
-        // Handle both sync and async parsers, passing the merged config for context
-        parsedConfig[key] = await Promise.resolve(parser(value, mergedConfig))
-      } catch {
-        // do nothing
-      }
-    } else {
-      // Handle both sync and async parsers, passing the merged config for context
-      parsedConfig[key] = await Promise.resolve(parser(value, mergedConfig))
+    try {
+      parsedConfig[key] = await configParsers[key](value)
+    } catch (error) {
+      if (!suppressErrors) throw error
     }
   }
-
   return parsedConfig as ValidConfig
 }
 
-export const setConfigs = async (keyValues: [key: string, value: string][]) => {
+export const setConfigs = async (
+  keyValues: [key: string, value: string][],
+  modelProvider?: Provider,
+) => {
   const config = await readConfigFile()
+  // Attribute the legacy setting to its original provider before switching providers.
+  const oldProvider = configParsers.api_provider(config.api_provider)
+  const oldKey = modelKey(oldProvider)
+  if (config.model) {
+    config[oldKey] ??= config.model
+    delete config.model
+  }
+  const nextProvider = keyValues.filter(([key]) => key === 'api_provider').pop()?.[1]
+  const selected = modelProvider ?? configParsers.api_provider(nextProvider ?? oldProvider)
 
   for (const [key, value] of keyValues) {
+    if (key === 'model') {
+      config[modelKey(selected)] = configParsers.model(value)
+      continue
+    }
     if (!hasOwn(configParsers, key)) {
       const availableKeys = Object.keys(configParsers).join(', ')
       throw new KnownError(
@@ -314,17 +274,6 @@ export const setConfigs = async (keyValues: [key: string, value: string][]) => {
         } else if (key === 'locale') {
           throw new KnownError(
             `${error.message}\nExample valid locales: en, en-US, fr, de-DE, ja, zh-CN`,
-          )
-        } else if (key === 'model') {
-          // Get the correct provider to show the right models
-          const currentProvider = config.api_provider || 'openai'
-          const modelOptions =
-            currentProvider === 'anthropic'
-              ? 'claude-3-opus-latest, claude-3-5-haiku-latest, claude-3-7-sonnet-latest'
-              : 'gpt-3.5-turbo, gpt-4, gpt-4-turbo, gpt-4o'
-
-          throw new KnownError(
-            `${error.message}\nAvailable models for ${currentProvider}: ${modelOptions}`,
           )
         } else if (key === 'timeout') {
           throw new KnownError(
