@@ -1,6 +1,15 @@
 import https from 'node:https'
 import { KnownError } from './error.js'
 
+export class ProviderApiError extends KnownError {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
 type ProviderRequest = {
   provider: string
   host: string
@@ -52,7 +61,10 @@ export function requestProvider<T>({
             const error = data as { error?: { message?: string } } | undefined
             const detail = error?.error?.message ?? response.statusMessage
             reject(
-              new KnownError(`${provider} API error (${status})${detail ? `: ${detail}` : ''}`),
+              new ProviderApiError(
+                status,
+                `${provider} API error (${status})${detail ? `: ${detail}` : ''}`,
+              ),
             )
           } else if (data === undefined) {
             reject(new KnownError(`${provider} returned an invalid JSON response.`))

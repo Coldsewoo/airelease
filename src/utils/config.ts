@@ -198,22 +198,64 @@ export const getProviderEnv = (): RawConfig => ({
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_KEY,
 })
 
+export const providerLabels = { openai: 'OpenAI', anthropic: 'Claude (Anthropic)' }
+
+const providerKey = (provider: Provider) =>
+  provider === 'openai' ? 'OPENAI_KEY' : 'ANTHROPIC_API_KEY'
+
+function storedModel(config: RawConfig, provider: Provider) {
+  const storedProvider = configParsers.api_provider(config.api_provider)
+  const value =
+    config[modelKey(provider)] ?? (provider === storedProvider ? config.model : undefined)
+  return value?.trim() || undefined
+}
+
+export async function getProviderSettings(override?: Provider) {
+  const config = await readConfigFile()
+  const provider = configParsers.api_provider(override ?? config.api_provider)
+  const keyName = providerKey(provider)
+  const envKey = getProviderEnv()[keyName]
+  const rawKey = envKey ?? config[keyName]
+  const model = storedModel(config, provider)
+  let apiKey: string | undefined
+  let timeout = configParsers.timeout()
+
+  if (rawKey) {
+    try {
+      apiKey = configParsers[keyName](rawKey)
+    } catch {
+      // An invalid key is treated as missing until setup repairs it.
+    }
+  }
+  try {
+    timeout = configParsers.timeout(config.timeout)
+  } catch {
+    // Keep the default timeout while repairing setup.
+  }
+
+  return {
+    provider,
+    keyName,
+    apiKey,
+    hasEnvKey: Boolean(envKey),
+    model: model ?? defaultModels[provider],
+    hasSavedModel: model !== undefined,
+    timeout,
+  }
+}
+
 export const getConfig = async (
   cliConfig?: RawConfig,
   suppressErrors?: boolean,
 ): Promise<ValidConfig> => {
   const config = await readConfigFile()
-  const storedProvider = configParsers.api_provider(config.api_provider)
-  const provider = configParsers.api_provider(cliConfig?.api_provider ?? storedProvider)
-  const model =
-    cliConfig?.model ??
-    config[modelKey(provider)] ??
-    (provider === storedProvider ? config.model : undefined)
+  const provider = configParsers.api_provider(cliConfig?.api_provider ?? config.api_provider)
+  const model = cliConfig?.model ?? storedModel(config, provider)
   const parsedConfig: Record<string, unknown> = {
     api_provider: provider,
     model: model?.trim() || defaultModels[provider],
   }
-  const activeKey = provider === 'openai' ? 'OPENAI_KEY' : 'ANTHROPIC_API_KEY'
+  const activeKey = providerKey(provider)
   for (const key of Object.keys(configParsers) as ConfigKey[]) {
     if (key === 'api_provider' || key === 'model') continue
     const isProviderKey = key === 'OPENAI_KEY' || key === 'ANTHROPIC_API_KEY'
@@ -288,5 +330,5 @@ export const setConfigs = async (
     }
   }
 
-  await fs.writeFile(configPath, ini.stringify(config), 'utf8')
+  await fs.writeFile(configPath, ini.stringify(config), { encoding: 'utf8', mode: 0o600 })
 }
